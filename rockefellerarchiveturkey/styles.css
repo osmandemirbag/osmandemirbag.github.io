@@ -1366,7 +1366,7 @@ body.is-reader .btn-edit-subdoc {
 }
 .auth-backdrop {
   position: fixed; inset: 0; z-index: -1;
-  background: #1d1712 url("auth-mosaic.webp") center / cover no-repeat;
+  background: #1d1712 url("auth-mosaic.webp?v=2") center / cover no-repeat;
   filter: saturate(0.85) brightness(0.72);
 }
 .auth-stage { width: 100%; max-width: 470px; display: flex; flex-direction: column; align-items: center; }

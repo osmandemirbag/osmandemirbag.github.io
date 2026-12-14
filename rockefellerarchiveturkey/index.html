@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Archival Stacks — Rockefeller Archive Center Reading Room</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- H-CMP STYLE AUTH GATE (shown when STACKS_PROJECT_CODE is enabled) -->
+  <div id="auth-gate" class="auth-gate hidden" role="dialog" aria-modal="true" aria-labelledby="auth-brand-title">
+    <div class="auth-backdrop"></div>
+    <div class="auth-stage">
+      <div class="auth-hero">
+        <div class="auth-hero-title" id="auth-brand-title">RAC-Turkey</div>
+        <div class="auth-hero-sub">Rockefeller Archive Center · Turkish Wheat &amp; Agrarian Modernization (1950–1982)</div>
+      </div>
+      <div class="auth-card">
+        <h2 class="auth-card-title">Sign in</h2>
+        <div class="auth-tabs" role="tablist">
+          <button type="button" class="auth-tab active" id="auth-tab-login" data-auth-tab="login">Sign in</button>
+          <button type="button" class="auth-tab" id="auth-tab-register" data-auth-tab="register">Create account</button>
+        </div>
+
+        <form id="auth-login-form" class="auth-form">
+          <label class="auth-label">
+            <span>E-mail address</span>
+            <input type="email" id="auth-login-email" autocomplete="email" placeholder="name@example.org" required />
+          </label>
+          <label class="auth-label">
+            <span>Password</span>
+            <input type="password" id="auth-login-password" autocomplete="current-password" required />
+          </label>
+          <div id="auth-login-error" class="auth-error hidden"></div>
+          <button type="submit" class="auth-submit" id="auth-login-btn">Sign in</button>
+          <p class="auth-hint">First time here, or forgot your password? Use “Create account”.</p>
+        </form>
+
+        <form id="auth-register-form" class="auth-form hidden">
+          <p class="auth-desc">
+            Choose your own password and enter the project access code you received from the project team.
+            You create your password once; using an existing e-mail address here sets a new password for it.
+          </p>
+          <label class="auth-label">
+            <span>Your name</span>
+            <input type="text" id="auth-reg-name" autocomplete="name" placeholder="First and last name" required />
+          </label>
+          <label class="auth-label">
+            <span>E-mail address</span>
+            <input type="email" id="auth-reg-email" autocomplete="email" placeholder="name@example.org" required />
+          </label>
+          <label class="auth-label">
+            <span>New password (at least 8 characters)</span>
+            <input type="password" id="auth-reg-pass" autocomplete="new-password" minlength="8" required />
+          </label>
+          <label class="auth-label">
+            <span>Repeat the password</span>
+            <input type="password" id="auth-reg-pass2" autocomplete="new-password" minlength="8" required />
+          </label>
+          <label class="auth-label">
+            <span>Project access code</span>
+            <input type="password" id="auth-reg-code" autocomplete="off" required />
+          </label>
+          <div id="auth-reg-error" class="auth-error hidden"></div>
+          <button type="submit" class="auth-submit" id="auth-reg-btn">Create account and sign in</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="brand" id="brand-home" title="Return to Search">
+      <span class="brand-mark">Archival Stacks</span>
+      <span class="brand-sub">Rockefeller Archive Center · Reading Room</span>
+    </div>
+    <nav class="nav-tabs" role="tablist">
+      <button class="nav-tab active" data-view="search">Search</button>
+      <button class="nav-tab" data-view="corpus">Corpus</button>
+      <button class="nav-tab" data-view="reader">Reader</button>
+      <button class="nav-tab" data-view="verification">Verification</button>
+      <button class="nav-tab" data-view="matrix">Coverage</button>
+      <button class="nav-tab" data-view="letters">Correspondence</button>
+      <button class="nav-tab" data-view="visuals">Tables &amp; Maps</button>
+      <button class="nav-tab" data-view="brief">Hypotheses</button>
+      <button class="nav-tab" data-view="pins">Pins</button>
+      <button class="nav-tab" data-view="analytics">Overview</button>
+    </nav>
+    <div class="topbar-right">
+      <div class="topbar-meta" id="topbar-meta">Retrieving boxes…</div>
+      <div id="auth-user-bar" class="auth-user-bar hidden">
+        <span id="auth-user-name" class="auth-user-name"></span>
+        <button type="button" id="btn-logout" class="btn-logout">Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <!-- SEARCH VIEW -->
+    <section id="view-search" class="view active">
+      <aside class="sidebar">
+        <div class="panel-title">Finding aid filters</div>
+        <label class="field-label">Record group / collection
+          <select id="filter-collection"><option value="">All collections</option></select>
+        </label>
+        <label class="field-label">Category
+          <select id="filter-category"><option value="">All categories</option></select>
+        </label>
+        <label class="field-label">Orientation
+          <select id="filter-orientation"><option value="">All orientations</option></select>
+        </label>
+        <label class="field-label">Page Type
+          <select id="filter-page-type">
+            <option value="">All page types</option>
+            <option value="typed_text">Typed text</option>
+            <option value="table">Table</option>
+            <option value="low_quality_scan">Low-quality scan</option>
+            <option value="figure_or_map">Figure / Map</option>
+          </select>
+        </label>
+        <button class="btn btn-ghost btn-sm" id="btn-clear-filters">Reset filters</button>
+
+        <div class="divider"></div>
+        <div class="panel-title-row">
+          <span class="panel-title">Saved Searches</span>
+          <button class="btn-link" id="btn-save-search" title="Save current search">+ Save</button>
+        </div>
+        <div id="saved-searches-list" class="saved-list"></div>
+
+        <div class="divider"></div>
+        <div class="panel-title">Quick Probes</div>
+        <div class="chip-group" id="quick-probes">
+          <button class="chip" data-q="Borlaug">Borlaug</button>
+          <button class="chip" data-q="TMO">TMO</button>
+          <button class="chip" data-q="Sonora OR Mexican">Sonora / Mexican</button>
+          <button class="chip" data-q="fertilizer subsidy">fertilizer subsidy</button>
+          <button class="chip" data-q="&quot;land reform&quot;">"land reform"</button>
+          <button class="chip" data-q="CIMMYT">CIMMYT</button>
+          <button class="chip" data-q="migration">migration</button>
+        </div>
+      </aside>
+
+      <div class="content-pane">
+        <form id="search-form" class="search-bar">
+          <input
+            type="text"
+            id="search-input"
+            placeholder='Search 15,244 archival pages (e.g. Borlaug, "price support", TMO AND wheat, subsid*)…'
+            autocomplete="off"
+          />
+          <button type="submit" class="btn btn-primary">Search</button>
+        </form>
+        <div id="search-status" class="status-bar">
+          Enter a query or pick a Quick Probe to search across all 113 archival PDFs.
+        </div>
+        <div id="search-results" class="results-list"></div>
+        <div id="search-pagination" class="pagination hidden">
+          <button class="btn btn-ghost btn-sm" id="btn-prev-page">← Previous</button>
+          <span id="pagination-info" class="mono muted"></span>
+          <button class="btn btn-ghost btn-sm" id="btn-next-page">Next →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- CORPUS VIEW -->
+    <section id="view-corpus" class="view">
+      <div class="toolbar">
+        <input type="text" id="corpus-filter-q" class="input-sm" placeholder="Filter by filename, Doc ID, box, summary…" />
+        <select id="corpus-filter-read" class="input-sm">
+          <option value="">All read states</option>
+          <option value="unread">Unread</option>
+          <option value="skimming">Skimming</option>
+          <option value="read">Read</option>
+        </select>
+        <select id="corpus-sort" class="input-sm">
+          <option value="doc_id">Sort: Doc ID</option>
+          <option value="pages_desc">Sort: Most pages</option>
+          <option value="year_asc">Sort: Chronological</option>
+          <option value="quality_asc">Sort: Lowest OCR quality</option>
+          <option value="quality_desc">Sort: Highest OCR quality</option>
+          <option value="name">Sort: Filename</option>
+        </select>
+        <span id="corpus-count" class="mono muted"></span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Doc ID</th>
+              <th>Document &amp; Provenance</th>
+              <th>Dates</th>
+              <th>Pages</th>
+              <th>OCR</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="corpus-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- READER VIEW (3-COLUMN: LEFT PAGE/SUB-DOC RAIL + CENTER SCAN + RIGHT PAGE OCR) -->
+    <section id="view-reader" class="view">
+      <div class="reader-toolbar">
+        <div class="reader-doc-info">
+          <span id="reader-doc-id" class="badge badge-accent mono">—</span>
+          <span id="reader-doc-title" class="reader-title">Select a document from Search or Corpus</span>
+          <span id="reader-doc-prov" class="muted" style="font-size:12px;white-space:nowrap;"></span>
+        </div>
+        <div class="reader-controls">
+          <select id="reader-read-status" class="input-xs" title="Reading progress">
+            <option value="unread">Unread</option>
+            <option value="skimming">Skimming</option>
+            <option value="read">Read</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="reader-3col">
+        <!-- LEFT RAIL: PAGE CONTROLS + SUB-DOCUMENTS + PAGE LIST -->
+        <aside class="reader-left-rail">
+          <div class="rail-page-controls">
+            <div class="page-nav" style="width:100%;justify-content:space-between;">
+              <button class="btn btn-ghost btn-xs" id="reader-prev" title="Previous page (Left arrow)">← Prev</button>
+              <div style="display:flex;align-items:center;gap:4px;">
+                <span class="mono muted">p.</span>
+                <input type="number" id="reader-page-input" class="input-page mono" min="1" value="1" />
+                <span id="reader-page-total" class="mono muted">/ 1</span>
+              </div>
+              <button class="btn btn-ghost btn-xs" id="reader-next" title="Next page (Right arrow)">Next →</button>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:8px;">
+              <select id="reader-dpi" class="input-xs" title="Render resolution" style="flex:1;">
+                <option value="100">100 DPI (fast)</option>
+                <option value="130" selected>130 DPI</option>
+                <option value="180">180 DPI (crisp)</option>
+                <option value="220">220 DPI (zoom)</option>
+              </select>
+              <button class="btn btn-primary btn-xs" id="btn-split-subdoc" title="Mark a new Letter/Memo/Report starting on this page">+ Split Here</button>
+            </div>
+          </div>
+
+          <div class="rail-tabs">
+            <button class="rail-tab active" data-rail="items" id="rail-tab-items">Items (0)</button>
+            <button class="rail-tab" data-rail="pages" id="rail-tab-pages">Pages (0)</button>
+          </div>
+
+          <div id="rail-items-list" class="rail-list"></div>
+          <div id="rail-pages-list" class="rail-list hidden"></div>
+        </aside>
+
+        <!-- CENTER PANE: ARCHIVAL SCAN -->
+        <div class="reader-scan-pane">
+          <div id="reader-scan-container" class="scan-container">
+            <div class="empty-state">Open any search hit or document to inspect the original archival scan.</div>
+          </div>
+        </div>
+
+        <!-- RIGHT PANE: STRICTLY CURRENT PAGE OCR -->
+        <div class="reader-text-pane">
+          <div class="reader-meta-strip" id="reader-meta-strip"></div>
+          <div id="reader-unpaginated-banner" class="unpag-banner hidden">
+            This page is queued for <strong>Gemini Vision OCR</strong>. Click <strong>OCR (Gemini)</strong> below to transcribe this exact page right now.
+          </div>
+          <div class="reader-text-actions">
+            <span class="panel-title">Transcription of this page</span>
+            <div class="btn-row">
+              <button class="btn btn-primary btn-xs" id="btn-reocr-gemini" title="Transcribe this page with Gemini Vision (free tier)">OCR (Gemini)</button>
+              <button class="btn btn-ghost btn-xs" id="btn-reocr-deepseek" title="Transcribe this page with DeepSeek Flash (free via OpenRouter)">OCR (Deep Seek Flash)</button>
+              <button class="btn btn-ghost btn-xs" id="btn-explain-page" title="Ask Gemini to explain this passage">✦ Explain</button>
+              <button class="btn btn-ghost btn-xs" id="btn-pin-evidence">Pin</button>
+              <button class="btn btn-ghost btn-xs" id="btn-save-ocr">Save Edit</button>
+            </div>
+          </div>
+          <div class="seg hidden" id="reader-view-seg" title="Read this page as text or as tables">
+            <button data-v="text">Text</button>
+            <button class="active" data-v="table">Tables</button>
+          </div>
+          <div id="reader-table-view" class="reader-table-view hidden"></div>
+          <textarea id="reader-ocr-text" class="ocr-editor" spellcheck="false" placeholder="No page-level OCR text yet for this page. Click OCR (Gemini) above to transcribe it…"></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- VERIFICATION ("THE REFEREE") VIEW -->
+    <section id="view-verification" class="view">
+      <div class="toolbar">
+        <select id="ref-filter-entity" class="input-sm"><option value="">All entities</option></select>
+        <select id="ref-filter-status" class="input-sm">
+          <option value="">All referee states</option>
+          <option value="flagged">Flagged (needs review)</option>
+          <option value="verified">Verified</option>
+          <option value="unverified">Unverified</option>
+          <option value="rejected">Rejected</option>
+        </select>
+        <select id="ref-filter-depth" class="input-sm">
+          <option value="">All depths</option>
+          <option value="Central">Central</option>
+          <option value="Substantive">Substantive</option>
+          <option value="Supporting">Supporting</option>
+          <option value="Passing">Passing</option>
+        </select>
+        <select id="ref-filter-location" class="input-sm">
+          <option value="">All locations</option>
+          <option value="body">Body text</option>
+          <option value="footnote">Footnote</option>
+          <option value="table">Table</option>
+        </select>
+        <div style="margin-left:auto;display:flex;gap:8px;align-items:center;">
+          <span id="ref-summary" class="mono muted" style="font-size:12px;"></span>
+          <button class="btn btn-primary btn-sm" id="btn-run-referee">Run Extraction &amp; Referee</button>
+        </div>
+      </div>
+      <div class="content-pane" style="overflow:visible;">
+        <div id="ref-citations-list" class="results-list"></div>
+      </div>
+    </section>
+
+    <!-- COVERAGE VIEW (simple: when / where the archive speaks of a term) -->
+    <section id="view-matrix" class="view">
+      <div class="cov-page">
+        <header class="page-head">
+          <div class="section-kicker">Coverage</div>
+          <h2>When and where does the archive speak of it?</h2>
+        </header>
+
+        <div class="cov-bar">
+          <form id="cov-form" class="cov-add">
+            <input type="text" id="cov-input" list="cov-options" autocomplete="off"
+              placeholder="Track a person, institution, concept, item type — or any word or phrase" />
+            <datalist id="cov-options"></datalist>
+            <button type="submit" class="btn btn-primary btn-sm">Track</button>
+          </form>
+          <div class="seg" id="cov-view" title="Read the table by period or by file">
+            <button class="active" data-v="time">By period</button>
+            <button data-v="file">By file</button>
+          </div>
+          <select id="cov-collection" class="input-sm" title="Limit to one record group">
+            <option value="">All record groups</option>
+          </select>
+          <button class="btn btn-ghost btn-sm" id="btn-matrix-csv" title="Download this table">CSV</button>
+        </div>
+        <div id="cov-terms" class="cov-terms"></div>
+
+        <div class="cov-body">
+          <div id="cov-grid" class="cov-grid"></div>
+          <aside id="cov-reading" class="cov-reading"></aside>
+        </div>
+
+        <details class="compare">
+          <summary>Compare two terms — the files in which both appear</summary>
+          <div class="matrix-controls-row" style="margin:12px 0;">
+            <select id="pair-a" class="input-sm" style="min-width:190px;"></select>
+            <input type="text" id="pair-a-custom" class="input-sm" style="width:170px;" placeholder="or a word of your own…" />
+            <span class="muted" style="font-style:italic;">and</span>
+            <select id="pair-b" class="input-sm" style="min-width:190px;"></select>
+            <input type="text" id="pair-b-custom" class="input-sm" style="width:170px;" placeholder="or a word of your own…" />
+            <button class="btn btn-primary btn-sm" id="btn-run-pairwise">Compare</button>
+          </div>
+          <div id="pairwise-results" class="table-wrap" style="padding:0;"></div>
+        </details>
+      </div>
+    </section>
+
+    <!-- CORRESPONDENCE VIEW (letter network) -->
+    <section id="view-letters" class="view">
+      <div class="cov-page">
+        <header class="page-head">
+          <div class="section-kicker">Correspondence</div>
+          <h2>Who wrote to whom</h2>
+          <div class="section-dek"><span id="lt-dek-n"></span> Read from each letter’s inside address and the typed name under its signature; a correction made to an item’s From / To in the Reader (✎) overrides the reading.</div>
+        </header>
+        <div class="cov-bar">
+          <label class="ctl-group">From <select id="lt-from" class="input-sm"></select></label>
+          <label class="ctl-group">to <select id="lt-to" class="input-sm"></select></label>
+          <select id="lt-collection" class="input-sm"><option value="">All record groups</option></select>
+          <label class="ctl-group">Show ties of
+            <select id="lt-min" class="input-sm">
+              <option value="1">1+ letters</option>
+              <option value="2" selected>2+ letters</option>
+              <option value="3">3+ letters</option>
+              <option value="5">5+ letters</option>
+            </select>
+          </label>
+          <input type="text" id="lt-find" class="input-sm" list="lt-people" placeholder="Find a person…" style="width:180px;" />
+          <datalist id="lt-people"></datalist>
+          <div style="margin-left:auto;display:flex;gap:6px;">
+            <button class="btn btn-ghost btn-sm" id="lt-reset" title="Re-centre and re-draw">Re-draw</button>
+            <button class="btn btn-ghost btn-sm" id="lt-csv" title="Download the letters in this selection">CSV</button>
+            <button class="btn btn-ghost btn-sm" id="lt-rebuild" title="Re-read all letters (after new OCR or segmentation)">Re-read letters</button>
+          </div>
+        </div>
+        <div class="cov-body lt-body">
+          <div class="lt-graph-wrap">
+            <div id="lt-graph" class="lt-graph"></div>
+            <div class="lt-legend"><span id="lt-stats"></span><span>circle = letters written and received · line = letters exchanged · <span class="idx-mark">◆</span>/oxblood = in your index · scroll to zoom, drag to move</span></div>
+          </div>
+          <aside id="lt-panel" class="cov-reading"></aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- TABLES & MAPS VIEW -->
+    <section id="view-visuals" class="view">
+      <div class="cov-page">
+        <header class="page-head">
+          <div class="section-kicker">Tables &amp; Maps</div>
+          <h2>Every table, map and figure in the archive</h2>
+          <div class="section-dek">Tables that have been read as rows and columns open as real tables, with a CSV for each; the others show their scan until the page is re-transcribed. Click any entry to see it beside its scan.</div>
+        </header>
+        <div class="cov-bar">
+          <div class="seg" id="vz-kind">
+            <button class="active" data-k="table">Tables <span class="vz-n" data-n="table"></span></button>
+            <button data-k="map">Maps <span class="vz-n" data-n="map"></span></button>
+            <button data-k="figure">Other figures <span class="vz-n" data-n="figure"></span></button>
+          </div>
+          <input type="text" id="vz-q" class="input-sm" placeholder="Filter by title or by words on the page — wheat, fertilizer, Konya…" style="flex:1;min-width:240px;" />
+          <select id="vz-collection" class="input-sm"><option value="">All record groups</option></select>
+          <label class="ctl-group" id="vz-structured-wrap"><input type="checkbox" id="vz-structured" /> only tables read as rows &amp; columns</label>
+        </div>
+        <div class="cov-body vz-body">
+          <div class="vz-left">
+            <div id="vz-count" class="vz-count"></div>
+            <div id="vz-list" class="vz-list"></div>
+            <div id="vz-more"></div>
+          </div>
+          <aside id="vz-detail" class="cov-reading vz-detail"><div class="reading-empty">Choose a table, map or figure.</div></aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- BRIEF & HYPOTHESES VIEW -->
+    <section id="view-brief" class="view">
+      <div class="brief-grid">
+        <div class="brief-col">
+          <div class="section-header">
+            <div><div class="section-kicker">Working papers</div><h2>Hypotheses &amp; Revisions</h2></div>
+            <button class="btn btn-primary btn-xs" id="btn-new-hypothesis">+ New Hypothesis</button>
+          </div>
+          <div id="hypotheses-list" class="card-stack"></div>
+        </div>
+        <div class="brief-col">
+          <div class="section-header">
+            <div><div class="section-kicker">Excerpts</div><h2>Evidence Ledger</h2></div>
+            <span id="evidence-count-badge" class="mono muted"></span>
+          </div>
+          <div id="evidence-list" class="card-stack"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PINS VIEW -->
+    <section id="view-pins" class="view">
+      <div class="pins-wrap">
+        <div class="section-header">
+          <div><div class="section-kicker">Displaced dependency</div><h2>Pinned Evidence</h2></div>
+          <span id="pins-count" class="mono muted"></span>
+        </div>
+        <div class="framework-dek">
+          American developmentalism did not <em>end</em> Turkey's wheat dependency — it <strong>moved</strong> it
+          across circuits: food imports (PL 480) became input imports (fertiliser); aid became Central Bank finance;
+          the donor constraint returned as a balance-of-payments crisis. Only <em>knowledge</em> became domestic.
+          Each pin is tagged with its causal role — <strong>before · shift · after · capacity · constraint</strong> —
+          and a note explaining how it fits the mechanism.
+        </div>
+        <div id="pins-list"></div>
+      </div>
+    </section>
+
+    <!-- OVERVIEW / ANALYTICS VIEW -->
+    <section id="view-analytics" class="view">
+      <div id="stats-cards" class="stats-grid"></div>
+      <div class="analytics-grid">
+        <div class="card">
+          <h3>Page types <span class="th-sub">(Tier-2 OCR routing)</span></h3>
+          <div id="chart-page-types" class="bar-list"></div>
+        </div>
+        <div class="card">
+          <h3>OCR source tier</h3>
+          <div id="chart-ocr-tiers" class="bar-list"></div>
+        </div>
+        <div class="card">
+          <h3>Record groups &amp; collections</h3>
+          <div id="chart-collections" class="bar-list"></div>
+        </div>
+        <div class="card">
+          <h3>Gemini batch transcription</h3>
+          <div id="gemini-batch-status" class="muted" style="font-size:13px;line-height:1.6;">Loading status…</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL FOR PINNING EVIDENCE OR ADDING HYPOTHESIS -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-title">Modal</h3>
+        <button class="btn-link" id="modal-close">✕</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="config.js"></script>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

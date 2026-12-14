@@ -1588,7 +1588,6 @@ function bootData() {
   _dataBooted = true;
   loadStats().catch((err) => toast(`Could not load stats: ${err.message}`));
   loadSavedSearches().catch(() => {});
-  loadCapabilities();
 }
 
 /* ---------- WIRE EVENTS ---------- */
@@ -1886,7 +1885,7 @@ function init() {
       }
     })
     .catch((err) => {
-      showAuthGate(`Could not reach Archival Stacks API (${err.message}).`);
+      showAuthGate(`Connecting to archival server failed (${err.message}). If the server was sleeping, wait 30 seconds and refresh.`);
     });
 }
 

@@ -1092,43 +1092,377 @@ function exportMatrixCsv() {
 }
 
 /* =====================================================================
-   CORRESPONDENCE: who wrote to whom
+   CORRESPONDENCE: who wrote to whom, and when
+   Four linked views (Letters, People, Network, Over time) share one set of
+   filters, one period (the timeline strip) and one focus (a person, a pair
+   of correspondents, or a single letter). Every name, year, line and row
+   is clickable and moves the focus; the trail above the views steps back.
    ===================================================================== */
-const lt = { letters: [], curated: new Set(), loaded: false, minTies: 2, sel: null, pos: new Map(), view: { k: 1, x: 0, y: 0 }, graph: null };
+const LT_TYPES = ['letter', 'memorandum', 'telegram'];
+const lt = {
+  letters: [], curated: new Set(), loaded: false, minTies: 2,
+  mode: 'letters', sel: null, trail: [],
+  y0: null, y1: null, types: new Set(LT_TYPES), q: '',
+  sort: { key: 'date', dir: 1 }, psort: { key: 'total', dir: -1 },
+  pos: new Map(), view: { k: 1, x: 0, y: 0 }, graph: null, people: null, limit: 200,
+};
+
+function ltKeyOf(l) { return `${l.doc_id}:p${l.start_page}`; }
+function ltDateSort(l) {
+  // year, then a best-effort month/day from date_str, so letters sort inside a year
+  const m = String(l.date_str || '').match(/\b(\d{1,2})?\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Oca|Şub|Mart|Nis|Haz|Tem|Ağu|Eyl|Eki|Kas|Ara)[a-zçğıöşü]*\.?\s*(\d{1,2})?/i);
+  const mon = m ? ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(m[2].slice(0, 3).toLowerCase()) : -1;
+  const trMon = m ? ['oca', 'şub', 'mar', 'nis', 'may', 'haz', 'tem', 'ağu', 'eyl', 'eki', 'kas', 'ara'].indexOf(m[2].slice(0, 3).toLowerCase()) : -1;
+  const mo = mon >= 0 ? mon : trMon >= 0 ? trMon : 0;
+  const day = m ? Number(m[1] || m[3] || 0) : 0;
+  return (l.year || 9999) * 10000 + mo * 100 + Math.min(31, day);
+}
 
 async function loadLettersView(rebuild = false) {
   if (lt.loaded && !rebuild) { renderLetters(); return; }
-  $('#lt-graph').innerHTML = '<div class="empty-state">Reading inside addresses and signatures…</div>';
+  $('#lt-pane-letters').innerHTML = '<div class="empty-state">Reading inside addresses and signatures…</div>';
   try {
     const data = await api(`/api/v2/letters${rebuild ? '?rebuild=1' : ''}`);
-    lt.letters = data.letters || [];
+    lt.letters = (data.letters || []).map((l) => ({ ...l, _k: ltKeyOf(l), _s: ltDateSort(l),
+      _hay: `${l.sender_name || ''} ${l.recipient_name || ''} ${l.title || ''} ${l.file_name || ''} ${l.date_str || ''} ${l.doc_id}`.toLowerCase() }));
     lt.curated = new Set(data.curated_people || []);
     lt.loaded = true;
-    const years = [...new Set(lt.letters.map((l) => l.year).filter(Boolean))].sort((a, b) => a - b);
-    const opt = (y) => `<option value="${y}">${y}</option>`;
-    $('#lt-from').innerHTML = '<option value="">earliest</option>' + years.map(opt).join('');
-    $('#lt-to').innerHTML = '<option value="">latest</option>' + years.map(opt).join('');
+    lt.people = null;
     const both = lt.letters.filter((l) => l.sender_key && l.recipient_key).length;
-    $('#lt-dek-n').textContent = `${lt.letters.length.toLocaleString()} letters, memoranda and telegrams; sender and recipient identified in ${both.toLocaleString()}.`;
+    $('#lt-dek-n').textContent = `${lt.letters.length.toLocaleString()} distinct letters, memoranda and telegrams (duplicate copies filed in two folders are counted once); sender and recipient identified in ${both.toLocaleString()}.${state.dataVersion ? ` Data version ${state.dataVersion}, the same dataset used in the articles.` : ''}`;
     if (rebuild) toast('Correspondence index rebuilt');
     renderLetters();
   } catch (err) {
-    $('#lt-graph').innerHTML = `<div class="empty-state">Could not build the correspondence index: ${esc(err.message)}</div>`;
+    $('#lt-pane-letters').innerHTML = `<div class="empty-state">Could not build the correspondence index: ${esc(err.message)}</div>`;
   }
 }
 
-function lettersInScope() {
-  const y0 = Number($('#lt-from').value) || null;
-  const y1 = Number($('#lt-to').value) || null;
+/* ---------- filters ---------- */
+function ltBaseScope(ignoreYears = false) {
   const col = $('#lt-collection').value;
+  const q = lt.q.trim().toLowerCase();
   return lt.letters.filter((l) => {
+    if (!lt.types.has(l.doc_type)) return false;
     if (col && l.archival_collection !== col) return false;
-    if (y0 && (!l.year || l.year < y0)) return false;
-    if (y1 && (!l.year || l.year > y1)) return false;
+    if (q && !q.split(/\s+/).every((w) => l._hay.includes(w))) return false;
+    if (!ignoreYears) {
+      if (lt.y0 && (!l.year || l.year < lt.y0)) return false;
+      if (lt.y1 && (!l.year || l.year > lt.y1)) return false;
+    }
     return true;
   });
 }
+function lettersInScope() { return ltBaseScope(false); }
 
+function ltFocusFilter(list, sel = lt.sel) {
+  if (!sel) return list;
+  if (sel.type === 'node') return list.filter((l) => l.sender_key === sel.key || l.recipient_key === sel.key);
+  if (sel.type === 'edge') {
+    const [a, b] = sel.key.split('§');
+    return list.filter((l) => (l.sender_key === a && l.recipient_key === b) || (l.sender_key === b && l.recipient_key === a));
+  }
+  if (sel.type === 'letter') {
+    const l = lt.letters.find((x) => x._k === sel.key);
+    if (!l) return list;
+    if (l.sender_key && l.recipient_key) {
+      const ek = [l.sender_key, l.recipient_key].sort();
+      return ltFocusFilter(list, { type: 'edge', key: ek.join('§') });
+    }
+    return list;
+  }
+  return list;
+}
+
+function ltPeople(scope) {
+  const people = new Map();
+  const get = (k, name) => {
+    if (!people.has(k)) people.set(k, { key: k, name, sent: 0, recv: 0, partners: new Map(), years: new Map() });
+    return people.get(k);
+  };
+  scope.forEach((l) => {
+    const touch = (p, partnerKey, out) => {
+      if (out) p.sent += 1; else p.recv += 1;
+      if (partnerKey) p.partners.set(partnerKey, (p.partners.get(partnerKey) || 0) + 1);
+      if (l.year) p.years.set(l.year, (p.years.get(l.year) || 0) + 1);
+    };
+    if (l.sender_key) touch(get(l.sender_key, l.sender_name), l.recipient_key, true);
+    if (l.recipient_key) touch(get(l.recipient_key, l.recipient_name), l.sender_key, false);
+  });
+  people.forEach((p) => {
+    const ys = [...p.years.keys()];
+    p.total = p.sent + p.recv;
+    p.first = ys.length ? Math.min(...ys) : null;
+    p.last = ys.length ? Math.max(...ys) : null;
+  });
+  return people;
+}
+function ltName(key) {
+  const p = lt.people && lt.people.get(key);
+  if (p) return p.name;
+  const l = lt.letters.find((x) => x.sender_key === key || x.recipient_key === key);
+  return l ? (l.sender_key === key ? l.sender_name : l.recipient_name) : key;
+}
+
+/* ---------- focus & trail ---------- */
+function ltSelLabel(sel) {
+  if (!sel) return 'All correspondence';
+  if (sel.type === 'node') return ltName(sel.key);
+  if (sel.type === 'edge') { const [a, b] = sel.key.split('§'); return `${ltName(a)} ↔ ${ltName(b)}`; }
+  const l = lt.letters.find((x) => x._k === sel.key);
+  return l ? `${l.sender_name || '?'} → ${l.recipient_name || '?'}, ${l.date_str || l.year || 'n.d.'}` : sel.key;
+}
+function ltFocus(sel, opts = {}) {
+  const same = JSON.stringify(sel) === JSON.stringify(lt.sel);
+  if (!same && !opts.noTrail) lt.trail.push(lt.sel);
+  if (lt.trail.length > 30) lt.trail.shift();
+  lt.sel = sel;
+  lt.limit = 200;
+  if (opts.mode) ltSetMode(opts.mode, true);
+  renderLetters();
+}
+function ltBack() {
+  if (!lt.trail.length) { if (lt.sel) ltFocus(null, { noTrail: true }); return; }
+  lt.sel = lt.trail.pop();
+  renderLetters();
+}
+function ltSetMode(m, silent = false) {
+  lt.mode = m;
+  $$('#lt-mode button').forEach((b) => b.classList.toggle('active', b.dataset.m === m));
+  ['letters', 'people', 'network', 'timeline'].forEach((x) => $(`#lt-pane-${x}`).classList.toggle('hidden', x !== m));
+  if (!silent) renderLetters();
+}
+function ltSetYears(y0, y1) {
+  lt.y0 = y0 || null; lt.y1 = y1 || null;
+  if (lt.y0 && lt.y1 && lt.y0 > lt.y1) [lt.y0, lt.y1] = [lt.y1, lt.y0];
+  lt.limit = 200;
+  renderLetters();
+}
+
+function renderCrumbs() {
+  const host = $('#lt-crumbs');
+  const parts = [];
+  parts.push(`<button class="btn-link" id="lt-back" ${lt.sel || lt.trail.length ? '' : 'disabled'}>← back</button>`);
+  parts.push(`<button class="crumb ${lt.sel ? '' : 'on'}" data-c="all">All correspondence</button>`);
+  const sel = lt.sel;
+  if (sel) {
+    if (sel.type === 'edge' || sel.type === 'letter') {
+      const l = sel.type === 'letter' ? lt.letters.find((x) => x._k === sel.key) : null;
+      const [a, b] = sel.type === 'edge' ? sel.key.split('§') : [l?.sender_key, l?.recipient_key];
+      if (a) parts.push(`<span class="crumb-sep">›</span><button class="crumb" data-c="node" data-k="${esc(a)}">${esc(ltName(a))}</button>`);
+      if (a && b) parts.push(`<span class="crumb-sep">›</span><button class="crumb ${sel.type === 'edge' ? 'on' : ''}" data-c="edge" data-k="${esc([a, b].sort().join('§'))}">with ${esc(ltName(b))}</button>`);
+      if (l) parts.push(`<span class="crumb-sep">›</span><span class="crumb on">${esc(l.date_str || l.year || 'n.d.')} · ${esc(l.doc_id)} p. ${l.start_page}</span>`);
+    } else {
+      parts.push(`<span class="crumb-sep">›</span><span class="crumb on">${esc(ltSelLabel(sel))}</span>`);
+    }
+  }
+  const period = (lt.y0 || lt.y1 ? `<span class="crumb-period">${lt.y0 || '…'}–${lt.y1 || '…'}</span>` : '')
+    + (sel && !ltFocusFilter(lettersInScope()).length ? '<span class="crumb-warn">nothing for this focus in the current period or filters</span>' : '');
+  host.innerHTML = parts.join('') + period;
+  $('#lt-back').addEventListener('click', ltBack);
+  host.querySelectorAll('.crumb[data-c]').forEach((b) => b.addEventListener('click', () => {
+    const c = b.dataset.c;
+    ltFocus(c === 'all' ? null : { type: c, key: b.dataset.k });
+  }));
+}
+
+/* ---------- timeline strip ---------- */
+function renderTimelineStrip() {
+  const base = ltBaseScope(true);
+  const focus = lt.sel ? ltFocusFilter(base) : null;
+  const years = base.map((l) => l.year).filter(Boolean);
+  const host = $('#lt-tl');
+  if (!years.length) { host.innerHTML = '<div class="empty-state">No dated letters.</div>'; return; }
+  const yMin = Math.min(...years), yMax = Math.max(...years);
+  const count = (list) => { const m = new Map(); list.forEach((l) => { if (l.year) m.set(l.year, (m.get(l.year) || 0) + 1); }); return m; };
+  const all = count(base), foc = focus ? count(focus) : null;
+  const N = yMax - yMin + 1, W = 1000, H = 92, padB = 18, bw = W / N;
+  const maxV = Math.max(...all.values());
+  const h = (v) => (v / maxV) * (H - padB - 6);
+  const inRange = (y) => (!lt.y0 || y >= lt.y0) && (!lt.y1 || y <= lt.y1);
+  let bars = '';
+  for (let y = yMin; y <= yMax; y++) {
+    const x = (y - yMin) * bw, v = all.get(y) || 0, f = foc ? (foc.get(y) || 0) : 0;
+    bars += `<g class="tl-y ${inRange(y) ? '' : 'out'}" data-y="${y}">
+      <rect class="tl-hit" x="${x.toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="${H}"></rect>
+      <rect class="tl-all" x="${(x + 1).toFixed(1)}" y="${(H - padB - h(v)).toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${h(v).toFixed(1)}"></rect>
+      ${f ? `<rect class="tl-foc" x="${(x + 1).toFixed(1)}" y="${(H - padB - h(f)).toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${h(f).toFixed(1)}"></rect>` : ''}
+      ${(y % 5 === 0 || N <= 25) && x > 14 && x < W - 14 ? `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 4}">${y}</text>` : ''}
+      <title>${y}: ${v} letter${v === 1 ? '' : 's'}${foc ? ` · ${f} in focus` : ''}</title>
+    </g>`;
+  }
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="tl-svg">${bars}</svg>`;
+  const svg = host.querySelector('svg');
+  const yearAt = (ev) => {
+    const r = svg.getBoundingClientRect();
+    return Math.max(yMin, Math.min(yMax, yMin + Math.floor(((ev.clientX - r.left) / r.width) * N)));
+  };
+  let start = null;
+  svg.addEventListener('mousedown', (ev) => { start = yearAt(ev); ev.preventDefault(); });
+  svg.addEventListener('mousemove', (ev) => {
+    if (start == null) return;
+    const y = yearAt(ev), a = Math.min(start, y), b = Math.max(start, y);
+    svg.querySelectorAll('.tl-y').forEach((g) => g.classList.toggle('drag', +g.dataset.y >= a && +g.dataset.y <= b));
+  });
+  const finish = (ev) => {
+    if (start == null) return;
+    const y = yearAt(ev), a = Math.min(start, y), b = Math.max(start, y);
+    start = null;
+    if (a === b && lt.y0 === a && lt.y1 === a) ltSetYears(null, null); else ltSetYears(a, b);
+  };
+  svg.addEventListener('mouseup', finish);
+  svg.addEventListener('mouseleave', () => { if (start != null) { start = null; svg.querySelectorAll('.drag').forEach((g) => g.classList.remove('drag')); } });
+  const lbl = lt.y0 || lt.y1 ? (lt.y0 === lt.y1 ? `${lt.y0}` : `${lt.y0 || yMin}–${lt.y1 || yMax}`) : `All years (${yMin}–${yMax})`;
+  const inScope = lettersInScope();
+  const nFocus = lt.sel ? ltFocusFilter(inScope).length : null;
+  $('#lt-range-label').innerHTML = `${esc(lbl)} · <b>${inScope.length.toLocaleString()}</b> items${nFocus != null ? ` · <span class="tl-key-foc"></span><b>${nFocus.toLocaleString()}</b> in focus` : ''}`;
+  $('#lt-range-clear').classList.toggle('hidden', !(lt.y0 || lt.y1));
+}
+
+/* ---------- Letters pane ---------- */
+function ltSortList(list) {
+  const { key, dir } = lt.sort;
+  const val = {
+    date: (l) => l._s, from: (l) => (l.sender_name || '~').toLowerCase(), to: (l) => (l.recipient_name || '~').toLowerCase(),
+    type: (l) => l.doc_type, file: (l) => `${l.doc_id}:${String(l.start_page).padStart(5, '0')}`,
+  }[key];
+  return [...list].sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : a._s - b._s) * dir);
+}
+function renderLettersPane() {
+  const host = $('#lt-pane-letters');
+  const list = ltSortList(ltFocusFilter(lettersInScope()));
+  const selKey = lt.sel?.type === 'letter' ? lt.sel.key : null;
+  const th = (k, label) => `<th class="sortable ${lt.sort.key === k ? (lt.sort.dir > 0 ? 'asc' : 'desc') : ''}" data-s="${k}">${label}</th>`;
+  const who = (key, name) => key ? `<button class="btn-link pk" data-k="${esc(key)}">${esc(name)}</button>` : `<span class="muted">${esc(name || 'unidentified')}</span>`;
+  const shown = list.slice(0, lt.limit);
+  host.innerHTML = `
+    <div class="cr-list-head"><b>${list.length.toLocaleString()}</b> ${list.length === 1 ? 'item' : 'items'}${lt.sel && lt.sel.type !== 'letter' ? ` for <i>${esc(ltSelLabel(lt.sel))}</i>` : ''}${lt.y0 || lt.y1 ? ` in ${lt.y0 || '…'}–${lt.y1 || '…'}` : ''}</div>
+    <div class="cr-table-wrap"><table class="cr-table">
+      <thead><tr>${th('date', 'Date')}${th('from', 'From')}<th></th>${th('to', 'To')}${th('type', 'Type')}${th('file', 'Where')}</tr></thead>
+      <tbody>${shown.map((l) => `
+        <tr data-l="${esc(l._k)}" class="${l._k === selKey ? 'on' : ''}">
+          <td class="c-date">${esc(l.date_str || (l.year ? String(l.year) : 'n.d.'))}</td>
+          <td>${who(l.sender_key, l.sender_name)}</td>
+          <td class="c-arrow">${l.sender_key && l.recipient_key ? `<button class="btn-link pe" title="All letters between these two" data-e="${esc([l.sender_key, l.recipient_key].sort().join('§'))}">⇄</button>` : '→'}</td>
+          <td>${who(l.recipient_key, l.recipient_name)}</td>
+          <td class="c-type">${l.doc_type === 'letter' ? 'letter' : l.doc_type === 'memorandum' ? 'memo' : 'telegram'}</td>
+          <td class="c-file"><span class="callno">${esc(l.doc_id)}</span> p. ${l.start_page}</td>
+        </tr>`).join('')}</tbody>
+    </table></div>
+    ${list.length > shown.length ? `<div class="cr-more"><button class="btn btn-ghost btn-sm" id="lt-more">Show ${Math.min(400, list.length - shown.length)} more (${shown.length} of ${list.length})</button></div>` : ''}
+    ${!list.length ? '<div class="empty-state">Nothing matches. Clear the filter, widen the period or step back.</div>' : ''}`;
+  host.querySelectorAll('th.sortable').forEach((t) => t.addEventListener('click', () => {
+    const k = t.dataset.s;
+    lt.sort = { key: k, dir: lt.sort.key === k ? -lt.sort.dir : 1 };
+    renderLettersPane();
+  }));
+  host.querySelectorAll('tr[data-l]').forEach((tr) => tr.addEventListener('click', (ev) => {
+    if (ev.target.closest('button')) return;
+    ltFocus({ type: 'letter', key: tr.dataset.l });
+  }));
+  host.querySelectorAll('.pk').forEach((b) => b.addEventListener('click', () => ltFocus({ type: 'node', key: b.dataset.k })));
+  host.querySelectorAll('.pe').forEach((b) => b.addEventListener('click', () => ltFocus({ type: 'edge', key: b.dataset.e })));
+  $('#lt-more')?.addEventListener('click', () => { lt.limit += 400; renderLettersPane(); });
+  host.querySelector('tr.on')?.scrollIntoView({ block: 'nearest' });
+}
+
+/* ---------- People pane ---------- */
+function ltSpark(years, y0, y1, w = 120, h = 18) {
+  if (!y0 || !y1) return '';
+  const N = y1 - y0 + 1, bw = w / N;
+  const mx = Math.max(1, ...years.values());
+  let s = '';
+  years.forEach((v, y) => { const bh = Math.max(1.5, (v / mx) * h); s += `<rect x="${((y - y0) * bw).toFixed(1)}" y="${(h - bh).toFixed(1)}" width="${Math.max(1, bw - 0.6).toFixed(1)}" height="${bh.toFixed(1)}"></rect>`; });
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${s}</svg>`;
+}
+function renderPeoplePane() {
+  const host = $('#lt-pane-people');
+  const scope = lettersInScope();
+  const people = ltPeople(scope);
+  let list = [...people.values()];
+  const q = lt.q.trim().toLowerCase();
+  if (q) { const m = list.filter((p) => p.name.toLowerCase().includes(q)); if (m.length) list = m; }
+  if (lt.sel?.type === 'node') {
+    const me = people.get(lt.sel.key);
+    if (me) list = list.filter((p) => p.key === me.key || me.partners.has(p.key));
+  }
+  const years = scope.map((l) => l.year).filter(Boolean);
+  const y0 = years.length ? Math.min(...years) : null, y1 = years.length ? Math.max(...years) : null;
+  const { key, dir } = lt.psort;
+  const val = { name: (p) => p.name.toLowerCase(), total: (p) => p.total, sent: (p) => p.sent, recv: (p) => p.recv, partners: (p) => p.partners.size, first: (p) => p.first || 9999, last: (p) => p.last || 0 }[key];
+  list.sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : b.total - a.total) * dir);
+  const th = (k, label, title = '') => `<th class="sortable ${key === k ? (dir > 0 ? 'asc' : 'desc') : ''}" data-s="${k}" title="${title}">${label}</th>`;
+  const shown = list.slice(0, lt.limit);
+  host.innerHTML = `
+    <div class="cr-list-head"><b>${list.length.toLocaleString()}</b> correspondents${lt.sel?.type === 'node' ? ` linked to <i>${esc(ltSelLabel(lt.sel))}</i>` : ''}</div>
+    <div class="cr-table-wrap"><table class="cr-table cr-people">
+      <thead><tr>${th('name', 'Name')}${th('total', 'Letters')}${th('sent', 'Wrote')}${th('recv', 'Received')}${th('partners', 'Corresp.', 'Number of different correspondents')}${th('first', 'From')}${th('last', 'To')}<th>Activity ${y0 || ''}–${y1 || ''}</th></tr></thead>
+      <tbody>${shown.map((p) => `
+        <tr data-k="${esc(p.key)}" class="${lt.sel?.type === 'node' && lt.sel.key === p.key ? 'on' : ''}">
+          <td><button class="btn-link pk">${esc(p.name)}</button>${lt.curated.has(p.name) ? ' <span class="idx-mark" title="In your index">◆</span>' : ''}</td>
+          <td class="num">${p.total}</td><td class="num">${p.sent || ''}</td><td class="num">${p.recv || ''}</td><td class="num">${p.partners.size}</td>
+          <td class="num">${p.first || ''}</td><td class="num">${p.last || ''}</td>
+          <td>${ltSpark(p.years, y0, y1)}</td>
+        </tr>`).join('')}</tbody>
+    </table></div>
+    ${list.length > shown.length ? `<div class="cr-more"><button class="btn btn-ghost btn-sm" id="lt-more-p">Show more (${shown.length} of ${list.length})</button></div>` : ''}`;
+  host.querySelectorAll('th.sortable').forEach((t) => t.addEventListener('click', () => {
+    const k = t.dataset.s;
+    lt.psort = { key: k, dir: lt.psort.key === k ? -lt.psort.dir : (k === 'name' || k === 'first' ? 1 : -1) };
+    renderPeoplePane();
+  }));
+  host.querySelectorAll('tr[data-k]').forEach((tr) => tr.addEventListener('click', () => ltFocus({ type: 'node', key: tr.dataset.k })));
+  $('#lt-more-p')?.addEventListener('click', () => { lt.limit += 400; renderPeoplePane(); });
+}
+
+/* ---------- Over time pane: people × years ---------- */
+function renderTimelinePane() {
+  const host = $('#lt-pane-timeline');
+  const scope = lettersInScope();
+  const people = ltPeople(scope);
+  let rows;
+  if (lt.sel?.type === 'node' && people.get(lt.sel.key)) {
+    const me = people.get(lt.sel.key);
+    rows = [me, ...[...me.partners.entries()].sort((a, b) => b[1] - a[1]).slice(0, 34).map(([k]) => people.get(k)).filter(Boolean)];
+  } else if (lt.sel?.type === 'edge') {
+    rows = lt.sel.key.split('§').map((k) => people.get(k)).filter(Boolean);
+  } else {
+    rows = [...people.values()].sort((a, b) => b.total - a.total).slice(0, 35);
+  }
+  const years = scope.map((l) => l.year).filter(Boolean);
+  if (!rows.length || !years.length) { host.innerHTML = '<div class="empty-state">No dated correspondence in this selection.</div>'; return; }
+  const y0 = Math.min(...years), y1 = Math.max(...years), N = y1 - y0 + 1;
+  const rowsYears = rows.map((p) => {
+    if (lt.sel?.type === 'node' && p.key !== lt.sel.key) {
+      // for a partner row, count only letters exchanged with the focused person
+      const m = new Map();
+      ltFocusFilter(scope, { type: 'edge', key: [p.key, lt.sel.key].sort().join('§') }).forEach((l) => { if (l.year) m.set(l.year, (m.get(l.year) || 0) + 1); });
+      return m;
+    }
+    return p.years;
+  });
+  const mx = Math.max(1, ...rowsYears.flatMap((m) => [...m.values()]));
+  const shade = (v) => (v ? `var(--h${Math.min(6, 1 + Math.floor((Math.log(1 + v) / Math.log(1 + mx)) * 5.99))})` : 'transparent');
+  const head = Array.from({ length: N }, (_, i) => y0 + i).map((y) => `<th class="hm-y ${y % 5 === 0 ? 'tick' : ''}" data-y="${y}">${y % 5 === 0 || N <= 20 ? `<span>${y}</span>` : ''}</th>`).join('');
+  host.innerHTML = `
+    <div class="cr-list-head">${lt.sel?.type === 'node' ? `Letters exchanged with <i>${esc(ltSelLabel(lt.sel))}</i>, year by year (top row: all of their letters)` : 'The most active correspondents, year by year'}. Click a cell for those letters; click a year to narrow the period.</div>
+    <div class="cr-table-wrap"><table class="heatmap">
+      <thead><tr><th class="hm-name"></th>${head}<th class="hm-tot">total</th></tr></thead>
+      <tbody>${rows.map((p, i) => `<tr class="${lt.sel?.type === 'node' && p.key === lt.sel.key ? 'me' : ''}">
+        <th class="hm-name"><button class="btn-link pk" data-k="${esc(p.key)}">${esc(p.name)}</button></th>
+        ${Array.from({ length: N }, (_, j) => { const y = y0 + j, v = rowsYears[i].get(y) || 0; return `<td class="hm-c ${v ? 'has' : ''}" style="background:${shade(v)}" data-k="${esc(p.key)}" data-y="${y}" title="${esc(p.name)}, ${y}: ${v}">${v && N <= 22 ? v : ''}</td>`; }).join('')}
+        <td class="hm-tot">${[...rowsYears[i].values()].reduce((s, v) => s + v, 0)}</td></tr>`).join('')}</tbody>
+    </table></div>`;
+  host.querySelectorAll('.pk').forEach((b) => b.addEventListener('click', () => ltFocus({ type: 'node', key: b.dataset.k })));
+  host.querySelectorAll('th.hm-y').forEach((t) => t.addEventListener('click', () => ltSetYears(+t.dataset.y, +t.dataset.y)));
+  host.querySelectorAll('td.hm-c.has').forEach((td) => td.addEventListener('click', () => {
+    const k = td.dataset.k, y = +td.dataset.y;
+    const sel = lt.sel?.type === 'node' && k !== lt.sel.key ? { type: 'edge', key: [k, lt.sel.key].sort().join('§') } : { type: 'node', key: k };
+    lt.y0 = y; lt.y1 = y;
+    ltFocus(sel, { mode: 'letters' });
+  }));
+}
+
+/* ---------- Network pane ---------- */
 function buildGraph() {
   const scope = lettersInScope();
   const nodes = new Map();
@@ -1148,7 +1482,10 @@ function buildGraph() {
     if (!edges.has(ek)) edges.set(ek, { key: ek, a: [a.key, b.key].sort()[0], b: [a.key, b.key].sort()[1], n: 0 });
     edges.get(ek).n += 1;
   });
-  const keptEdges = [...edges.values()].filter((e) => e.n >= lt.minTies);
+  let keptEdges = [...edges.values()].filter((e) => e.n >= lt.minTies);
+  // keep the focused person's ties visible even when they are below the minimum
+  const fk = lt.sel?.type === 'node' ? lt.sel.key : null;
+  if (fk) keptEdges = [...edges.values()].filter((e) => e.n >= lt.minTies || e.a === fk || e.b === fk);
   const keep = new Set(keptEdges.flatMap((e) => [e.a, e.b]));
   const keptNodes = [...nodes.values()].filter((n) => keep.has(n.key));
   return { scope, allNodes: nodes, nodes: keptNodes, edges: keptEdges };
@@ -1245,14 +1582,13 @@ function layoutGraph(g, W, H) {
   g.mainSet = new Set(main);
 }
 
-function renderLetters() {
+function renderNetworkPane() {
   const g = buildGraph();
   lt.graph = g;
   const host = $('#lt-graph');
   const W = 1000, H = 680;
   if (!g.nodes.length) {
     host.innerHTML = '<div class="empty-state">No correspondence ties in this selection. Widen the period or lower the minimum.</div>';
-    renderLetterPanel();
     return;
   }
   layoutGraph(g, W, H);
@@ -1280,7 +1616,6 @@ function renderLetters() {
     </svg>`;
   wireGraph(g);
   applyGraphSelection();
-  renderLetterPanel();
   $('#lt-stats').textContent = `${g.nodes.length} people · ${g.edges.length} ties · ${g.edges.reduce((s, e) => s + e.n, 0)} letters shown`;
 }
 
@@ -1323,13 +1658,10 @@ function wireGraph(g) {
     if (!drag) return;
     const d = drag; drag = null;
     if (d.moved) return;
-    if (d.type === 'node') { lt.sel = { type: 'node', key: d.key }; }
-    else {
-      const line = ev.target.closest && ev.target.closest('line[data-e]');
-      lt.sel = line ? { type: 'edge', key: line.dataset.e } : null;
-    }
-    applyGraphSelection();
-    renderLetterPanel();
+    if (d.type === 'node') return ltFocus({ type: 'node', key: d.key });
+    const line = ev.target.closest && ev.target.closest('line[data-e]');
+    if (line) return ltFocus({ type: 'edge', key: line.dataset.e });
+    if (lt.sel) ltFocus(null);
   };
   $$('#lt-svg .lt-node').forEach((el) => {
     el.addEventListener('mouseenter', () => highlightNode(el.dataset.k, true));
@@ -1363,106 +1695,220 @@ function applyGraphSelection() {
   svg.classList.remove('focus');
   $$('#lt-svg .near, #lt-svg .sel, #lt-svg .lab').forEach((el) => el.classList.remove('near', 'sel', 'lab'));
   if (!lt.sel) return;
-  if (lt.sel.type === 'node') return highlightNode(lt.sel.key);
-  const [a, b] = lt.sel.key.split('§');
+  if (lt.sel.type === 'node') return lt.graph?.nodes.some((n) => n.key === lt.sel.key) ? highlightNode(lt.sel.key) : undefined;
+  let pair = lt.sel.key;
+  if (lt.sel.type === 'letter') {
+    const l = lt.letters.find((x) => x._k === lt.sel.key);
+    if (!l || !l.sender_key || !l.recipient_key) return;
+    pair = [l.sender_key, l.recipient_key].sort().join('§');
+  }
+  const [a, b] = pair.split('§');
+  if (!lt.graph?.edges.some((e) => e.key === pair)) return;
   svg.classList.add('focus');
   $$('#lt-svg .lt-node').forEach((el) => { const on = el.dataset.k === a || el.dataset.k === b; el.classList.toggle('near', on); el.classList.toggle('lab', on); });
-  $$('#lt-svg line[data-e]').forEach((ln) => ln.classList.toggle('near', ln.dataset.e === lt.sel.key));
+  $$('#lt-svg line[data-e]').forEach((ln) => ln.classList.toggle('near', ln.dataset.e === pair));
 }
 
-function letterRows(list, focusKey) {
-  return `<ol class="letter-list">${list.map((l) => {
-    const out = l.sender_key === focusKey;
-    const other = focusKey ? (out ? l.recipient_name : l.sender_name) : null;
-    const dir = focusKey ? (out ? '→' : '←') : '';
-    const who = focusKey ? `${dir} ${esc(other || 'unidentified')}` : `${esc(l.sender_name || '?')} → ${esc(l.recipient_name || '?')}`;
-    return `<li>
-      <span class="ll-date">${esc(l.date_str || (l.year ? String(l.year) : 'n.d.'))}</span>
-      <span class="ll-who">${who}</span>
-      <span class="ll-type">${esc(l.doc_type === 'letter' ? '' : l.doc_type)}</span>
-      <button class="jump-btn ll-open" data-doc="${esc(l.doc_id)}" data-page="${l.start_page}">${esc(l.doc_id)} p. ${l.start_page} ›</button>
-    </li>`;
-  }).join('')}</ol>`;
+
+/* ---------- side panel: overview, person, pair, single letter ---------- */
+function ltLetterLine(l, focusKey) {
+  const out = focusKey && l.sender_key === focusKey;
+  const who = focusKey
+    ? `<span class="dir ${out ? 'out' : 'in'}">${out ? 'to' : 'from'}</span> ${esc((out ? l.recipient_name : l.sender_name) || 'unidentified')}`
+    : `${esc(l.sender_name || '?')} → ${esc(l.recipient_name || '?')}`;
+  return `<li data-l="${esc(l._k)}" class="${lt.sel?.type === 'letter' && lt.sel.key === l._k ? 'on' : ''}">
+    <span class="ll-date">${esc(l.date_str || (l.year ? String(l.year) : 'n.d.'))}</span>
+    <span class="ll-who">${who}</span>
+    <span class="ll-type">${l.doc_type === 'letter' ? '' : esc(l.doc_type)} <span class="callno">${esc(l.doc_id)}</span> p. ${l.start_page}</span>
+  </li>`;
+}
+function ltYearBars(list, height = 46) {
+  const ys = list.map((l) => l.year).filter(Boolean);
+  if (!ys.length) return '';
+  const y0 = Math.min(...ys), y1 = Math.max(...ys), N = y1 - y0 + 1, W = 340, bw = W / N;
+  const m = new Map(); ys.forEach((y) => m.set(y, (m.get(y) || 0) + 1));
+  const mx = Math.max(...m.values());
+  let s = '';
+  m.forEach((v, y) => { const h = Math.max(2, (v / mx) * (height - 14)); s += `<rect data-y="${y}" x="${((y - y0) * bw + 0.5).toFixed(1)}" y="${(height - 14 - h).toFixed(1)}" width="${Math.max(1.5, bw - 1).toFixed(1)}" height="${h.toFixed(1)}"><title>${y}: ${v}</title></rect>`; });
+  return `<svg class="mini-bars" viewBox="0 0 ${W} ${height}" preserveAspectRatio="none">${s}<text x="0" y="${height - 2}">${y0}</text><text x="${W}" y="${height - 2}" text-anchor="end">${y1}</text></svg>`;
+}
+function ltWireLetterList(box) {
+  box.querySelectorAll('li[data-l]').forEach((li) => li.addEventListener('click', () => ltFocus({ type: 'letter', key: li.dataset.l })));
+  box.querySelectorAll('.mini-bars rect[data-y]').forEach((r) => r.addEventListener('click', () => ltSetYears(+r.dataset.y, +r.dataset.y)));
 }
 
-function renderLetterPanel() {
+async function renderLetterPanel() {
   const box = $('#lt-panel');
-  const g = lt.graph;
-  if (!g) return;
-  const deg = (n) => n.sent + n.recv;
-  const pick = (key) => { lt.sel = { type: 'node', key }; applyGraphSelection(); renderLetterPanel(); };
+  const scope = lettersInScope();
+  lt.people = ltPeople(lt.letters);
+  const sel = lt.sel;
 
-  if (!lt.sel) {
-    const top = [...g.allNodes.values()].sort((a, b) => deg(b) - deg(a)).slice(0, 18);
-    const brokers = [...g.allNodes.values()].sort((a, b) => b.partners.size - a.partners.size).slice(0, 8);
+  if (!sel) {
+    const people = ltPeople(scope);
+    const top = [...people.values()].sort((a, b) => b.total - a.total).slice(0, 12);
+    const brokers = [...people.values()].sort((a, b) => b.partners.size - a.partners.size).slice(0, 8);
+    const pairs = new Map();
+    scope.forEach((l) => { if (l.sender_key && l.recipient_key) { const k = [l.sender_key, l.recipient_key].sort().join('§'); pairs.set(k, (pairs.get(k) || 0) + 1); } });
+    const topPairs = [...pairs.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const byType = LT_TYPES.map((t) => [t, scope.filter((l) => l.doc_type === t).length]);
     box.innerHTML = `
-      <div class="panel-h">Most active correspondents</div>
-      <table class="mini"><thead><tr><th></th><th>letters</th><th>correspondents</th></tr></thead><tbody>
-        ${top.map((n) => `<tr data-k="${esc(n.key)}"><td><button class="btn-link pk">${esc(n.name)}</button>${lt.curated.has(n.name) ? ' <span class="idx-mark" title="In your index">◆</span>' : ''}</td><td>${deg(n)}</td><td>${n.partners.size}</td></tr>`).join('')}
+      <div class="panel-h">In this selection</div>
+      <div class="cr-kpis">${byType.map(([t, n]) => `<div><b>${n.toLocaleString()}</b><span>${t === 'memorandum' ? 'memos' : t + 's'}</span></div>`).join('')}<div><b>${people.size.toLocaleString()}</b><span>people</span></div></div>
+      ${ltYearBars(scope)}
+      <div class="panel-h" style="margin-top:14px;">Most active correspondents</div>
+      <table class="mini"><thead><tr><th></th><th>letters</th><th>corresp.</th></tr></thead><tbody>
+        ${top.map((n) => `<tr><td><button class="btn-link pk" data-k="${esc(n.key)}">${esc(n.name)}</button>${lt.curated.has(n.name) ? ' <span class="idx-mark" title="In your index">◆</span>' : ''}</td><td>${n.total}</td><td>${n.partners.size}</td></tr>`).join('')}
       </tbody></table>
-      <div class="panel-h" style="margin-top:16px;">Widest circles</div>
-      <div class="panel-note">People writing with the most different correspondents — the likely brokers between groups.</div>
-      <div class="broker-row">${brokers.map((n) => `<button class="chip pkb" data-k="${esc(n.key)}">${esc(n.name)} <span class="mono" style="opacity:.6">${n.partners.size}</span></button>`).join(' ')}</div>
-      <div class="panel-note" style="margin-top:16px;">Click a person or a line in the network for their letters.</div>`;
-    box.querySelectorAll('tr[data-k] .pk').forEach((b) => b.addEventListener('click', () => pick(b.closest('tr').dataset.k)));
-    box.querySelectorAll('.pkb').forEach((b) => b.addEventListener('click', () => pick(b.dataset.k)));
-    return;
-  }
-
-  if (lt.sel.type === 'node') {
-    const n = g.allNodes.get(lt.sel.key);
+      <div class="panel-h" style="margin-top:14px;">Busiest exchanges</div>
+      <table class="mini"><tbody>
+        ${topPairs.map(([k, n]) => { const [a, b] = k.split('§'); return `<tr><td><button class="btn-link pe" data-e="${esc(k)}">${esc(ltName(a))} ⇄ ${esc(ltName(b))}</button></td><td>${n}</td></tr>`; }).join('')}
+      </tbody></table>
+      <div class="panel-h" style="margin-top:14px;">Widest circles</div>
+      <div class="panel-note">People writing with the most different correspondents, the likely brokers between groups.</div>
+      <div class="broker-row">${brokers.map((n) => `<button class="chip pk" data-k="${esc(n.key)}">${esc(n.name)} <span class="mono" style="opacity:.6">${n.partners.size}</span></button>`).join(' ')}</div>`;
+  } else if (sel.type === 'node') {
+    const people = ltPeople(scope);
+    const n = people.get(sel.key) || lt.people.get(sel.key);
     if (!n) { lt.sel = null; return renderLetterPanel(); }
-    const mine = g.scope.filter((l) => l.sender_key === n.key || l.recipient_key === n.key);
+    const mine = ltFocusFilter(scope).sort((a, b) => a._s - b._s);
     const partners = new Map();
     mine.forEach((l) => {
       const out = l.sender_key === n.key;
       const ok = out ? l.recipient_key : l.sender_key;
       if (!ok) return;
-      const nm = out ? l.recipient_name : l.sender_name;
-      const p = partners.get(ok) || { key: ok, name: nm, to: 0, from: 0 };
+      const p = partners.get(ok) || { key: ok, name: out ? l.recipient_name : l.sender_name, to: 0, from: 0 };
       out ? p.to++ : p.from++;
       partners.set(ok, p);
     });
     const plist = [...partners.values()].sort((a, b) => (b.to + b.from) - (a.to + a.from));
-    const ys = n.years.length ? `${Math.min(...n.years)}–${Math.max(...n.years)}` : 'undated';
+    const mx = Math.max(1, ...plist.map((p) => Math.max(p.to, p.from)));
+    const ys = mine.map((l) => l.year).filter(Boolean);
     box.innerHTML = `
-      <button class="btn-link" id="lt-back">← all correspondents</button>
       <div class="person-name">${esc(n.name)}${lt.curated.has(n.name) ? ' <span class="idx-mark" title="In your index">◆</span>' : ''}</div>
-      <div class="person-meta">wrote ${n.sent} · received ${n.recv} · ${n.partners.size} correspondents · active ${ys}</div>
-      <div class="panel-h">Correspondents</div>
-      <table class="mini"><thead><tr><th></th><th title="letters this person wrote to them">to</th><th title="letters received from them">from</th></tr></thead><tbody>
-        ${plist.slice(0, 30).map((p) => `<tr><td><button class="btn-link pk" data-k="${esc(p.key)}">${esc(p.name)}</button></td><td>${p.to || ''}</td><td>${p.from || ''}</td></tr>`).join('')}
+      <div class="person-meta">wrote ${n.sent} · received ${n.recv} · ${partners.size} correspondents${ys.length ? ` · ${Math.min(...ys)}–${Math.max(...ys)}` : ''}</div>
+      <div class="btn-row"><button class="btn btn-ghost btn-xs" data-go="letters">Their letters</button><button class="btn btn-ghost btn-xs" data-go="network">In the network</button><button class="btn btn-ghost btn-xs" data-go="timeline">Year by year</button></div>
+      ${ltYearBars(mine)}
+      <div class="panel-h" style="margin-top:12px;">Correspondents <span class="muted">(click for the exchange)</span></div>
+      <table class="mini io"><thead><tr><th></th><th title="letters ${esc(n.name)} wrote to them">wrote to</th><th title="letters received from them">received from</th></tr></thead><tbody>
+        ${plist.slice(0, 40).map((p) => `<tr><td><button class="btn-link pe" data-e="${esc([p.key, n.key].sort().join('§'))}">${esc(p.name)}</button></td>
+          <td><span class="io-bar out" style="width:${(p.to / mx) * 60}px"></span>${p.to || ''}</td>
+          <td><span class="io-bar in" style="width:${(p.from / mx) * 60}px"></span>${p.from || ''}</td></tr>`).join('')}
       </tbody></table>
-      <div class="panel-h" style="margin-top:14px;">Letters (${mine.length})</div>
-      ${letterRows(mine, n.key)}`;
-    $('#lt-back').addEventListener('click', () => { lt.sel = null; applyGraphSelection(); renderLetterPanel(); });
-    box.querySelectorAll('.pk').forEach((b) => b.addEventListener('click', () => pick(b.dataset.k)));
-  } else {
-    const [a, b] = lt.sel.key.split('§');
-    const A = g.allNodes.get(a), B = g.allNodes.get(b);
-    const list = g.scope.filter((l) => (l.sender_key === a && l.recipient_key === b) || (l.sender_key === b && l.recipient_key === a));
+      <div class="panel-h" style="margin-top:14px;">Letters, in date order (${mine.length})</div>
+      <ol class="letter-list">${mine.slice(0, 300).map((l) => ltLetterLine(l, n.key)).join('')}</ol>`;
+  } else if (sel.type === 'edge') {
+    const [a, b] = sel.key.split('§');
+    const list = ltFocusFilter(scope).sort((x, y) => x._s - y._s);
     box.innerHTML = `
-      <button class="btn-link" id="lt-back">← all correspondents</button>
-      <div class="person-name">${esc(A?.name || a)} <span class="muted">and</span> ${esc(B?.name || b)}</div>
-      <div class="person-meta">${list.filter((l) => l.sender_key === a).length} from ${esc(A?.name || a)} · ${list.filter((l) => l.sender_key === b).length} from ${esc(B?.name || b)}</div>
-      ${letterRows(list, null)}`;
-    $('#lt-back').addEventListener('click', () => { lt.sel = null; applyGraphSelection(); renderLetterPanel(); });
+      <div class="person-name"><button class="btn-link pk big" data-k="${esc(a)}">${esc(ltName(a))}</button> <span class="muted">and</span> <button class="btn-link pk big" data-k="${esc(b)}">${esc(ltName(b))}</button></div>
+      <div class="person-meta">${list.filter((l) => l.sender_key === a).length} from ${esc(ltName(a))} · ${list.filter((l) => l.sender_key === b).length} from ${esc(ltName(b))}</div>
+      ${ltYearBars(list)}
+      <div class="panel-h" style="margin-top:12px;">The exchange, in date order</div>
+      <ol class="letter-list thread">${list.map((l) => `<li data-l="${esc(l._k)}" class="${l.sender_key === a ? 'side-a' : 'side-b'}">
+        <span class="ll-date">${esc(l.date_str || (l.year ? String(l.year) : 'n.d.'))}</span>
+        <span class="ll-who">${esc(l.sender_name || '?')} → ${esc(l.recipient_name || '?')}</span>
+        <span class="ll-type">${l.doc_type === 'letter' ? '' : esc(l.doc_type)} <span class="callno">${esc(l.doc_id)}</span> p. ${l.start_page}</span></li>`).join('')}</ol>`;
+  } else {
+    const l = lt.letters.find((x) => x._k === sel.key);
+    if (!l) { lt.sel = null; return renderLetterPanel(); }
+    const thread = l.sender_key && l.recipient_key ? ltFocusFilter(lt.letters, sel).sort((x, y) => x._s - y._s) : [];
+    const i = thread.findIndex((x) => x._k === l._k);
+    const prev = i > 0 ? thread[i - 1] : null, next = i >= 0 && i < thread.length - 1 ? thread[i + 1] : null;
+    const sameFile = lt.letters.filter((x) => x.doc_id === l.doc_id && x._k !== l._k).sort((x, y) => Math.abs(x.start_page - l.start_page) - Math.abs(y.start_page - l.start_page)).slice(0, 6).sort((x, y) => x.start_page - y.start_page);
+    const person = (k, name) => k ? `<button class="btn-link pk" data-k="${esc(k)}">${esc(name)}</button>` : `<span class="muted">${esc(name || 'unidentified')}</span>`;
+    const img = authImgUrl(`/api/documents/${encodeURIComponent(l.doc_id)}/pages/${l.start_page}/image?dpi=60`);
+    box.innerHTML = `
+      <div class="ld-type">${esc(l.doc_type === 'memorandum' ? 'Memorandum' : l.doc_type === 'telegram' ? 'Telegram' : 'Letter')} · ${esc(l.date_str || (l.year ? String(l.year) : 'undated'))}</div>
+      <div class="ld-parties"><span class="ld-lab">From</span> ${person(l.sender_key, l.sender_name)}<br><span class="ld-lab">To</span> ${person(l.recipient_key, l.recipient_name)}</div>
+      ${l.title ? `<div class="ld-title">${esc(l.title)}</div>` : ''}
+      <div class="ld-where"><span class="callno">${esc(l.doc_id)}</span> ${esc(shortName(l.file_name))} · p. ${l.start_page} · ${esc(l.archival_collection || '')}</div>
+      <div class="btn-row"><button class="btn btn-primary btn-xs" id="ld-open">Open in Reader</button>${l.sender_key && l.recipient_key ? `<button class="btn btn-ghost btn-xs pe" data-e="${esc([l.sender_key, l.recipient_key].sort().join('§'))}">Whole exchange (${thread.length})</button>` : ''}</div>
+      ${thread.length > 1 ? `<div class="ld-nav">
+        <button class="btn btn-ghost btn-xs" ${prev ? `data-l="${esc(prev._k)}"` : 'disabled'}>‹ earlier${prev ? `: ${esc(prev.date_str || prev.year || '')}` : ''}</button>
+        <span class="muted">${i + 1} of ${thread.length} in this exchange</span>
+        <button class="btn btn-ghost btn-xs" ${next ? `data-l="${esc(next._k)}"` : 'disabled'}>later${next ? `: ${esc(next.date_str || next.year || '')}` : ''} ›</button></div>` : ''}
+      <div class="ld-scan"><img src="${img}" alt="First page of the letter" loading="lazy" /><div class="ld-text" id="ld-text"><span class="muted">Loading transcription…</span></div></div>
+      ${sameFile.length ? `<div class="panel-h" style="margin-top:14px;">Nearby in the same file</div><ol class="letter-list">${sameFile.map((x) => ltLetterLine(x, null)).join('')}</ol>` : ''}`;
+    $('#ld-open').addEventListener('click', () => openReader(l.doc_id, l.start_page));
+    box.querySelector('.ld-scan img').addEventListener('click', () => openReader(l.doc_id, l.start_page));
+    box.querySelectorAll('.ld-nav button[data-l]').forEach((bt) => bt.addEventListener('click', () => ltFocus({ type: 'letter', key: bt.dataset.l }, { noTrail: true })));
+    api(`/api/documents/${encodeURIComponent(l.doc_id)}/pages/${l.start_page}`).then((d) => {
+      const el = $('#ld-text');
+      if (!el || lt.sel?.key !== l._k) return;
+      const t = String(d.page?.ocr_text || '').trim();
+      el.textContent = t ? (t.length > 2400 ? `${t.slice(0, 2400)}…` : t) : 'No transcription for this page.';
+    }).catch(() => { const el = $('#ld-text'); if (el) el.textContent = 'Transcription not available.'; });
   }
-  box.querySelectorAll('.ll-open').forEach((b) => b.addEventListener('click', () => openReader(b.dataset.doc, Number(b.dataset.page))));
+  box.querySelectorAll('.pk').forEach((b) => b.addEventListener('click', () => ltFocus({ type: 'node', key: b.dataset.k })));
+  box.querySelectorAll('.pe').forEach((b) => b.addEventListener('click', () => ltFocus({ type: 'edge', key: b.dataset.e })));
+  box.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => ltSetMode(b.dataset.go)));
+  ltWireLetterList(box);
   box.scrollTop = 0;
 }
 
+/* ---------- render everything ---------- */
+function renderLetters() {
+  if (!lt.loaded) return;
+  renderCrumbs();
+  renderTimelineStrip();
+  if (lt.mode === 'letters') renderLettersPane();
+  else if (lt.mode === 'people') renderPeoplePane();
+  else if (lt.mode === 'network') renderNetworkPane();
+  else renderTimelinePane();
+  renderLetterPanel();
+}
+
 function exportLettersCsv() {
-  const scope = lettersInScope();
+  const scope = ltSortList(ltFocusFilter(lettersInScope()));
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const lines = [['doc_id', 'page', 'type', 'date', 'year', 'sender', 'recipient', 'read_from', 'file', 'record_group'].map(q).join(',')];
-  scope.forEach((l) => lines.push([l.doc_id, l.start_page, l.doc_type, l.date_str, l.year, l.sender_name, l.recipient_name, l.method, l.file_name, l.archival_collection].map(q).join(',')));
+  const lines = [['key', 'doc_id', 'page', 'type', 'date', 'year', 'sender', 'recipient', 'read_from', 'file', 'record_group'].map(q).join(',')];
+  scope.forEach((l) => lines.push([l._k, l.doc_id, l.start_page, l.doc_type, l.date_str, l.year, l.sender_name, l.recipient_name, l.method, l.file_name, l.archival_collection].map(q).join(',')));
   const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `correspondence_${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function wireLetterControls() {
+  $$('#lt-mode button').forEach((b) => b.addEventListener('click', () => { lt.limit = 200; ltSetMode(b.dataset.m); }));
+  $$('#lt-types button').forEach((b) => b.addEventListener('click', () => {
+    const t = b.dataset.t;
+    if (lt.types.has(t) && lt.types.size > 1) lt.types.delete(t); else lt.types.add(t);
+    $$('#lt-types button').forEach((x) => x.classList.toggle('active', lt.types.has(x.dataset.t)));
+    renderLetters();
+  }));
+  let qt;
+  $('#lt-q').addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => { lt.q = $('#lt-q').value; lt.limit = 200; renderLetters(); }, 200); });
+  $('#lt-collection').addEventListener('change', () => renderLetters());
+  $('#lt-range-clear').addEventListener('click', () => ltSetYears(null, null));
+  $('#lt-min').addEventListener('change', () => { lt.minTies = Number($('#lt-min').value); renderLetters(); });
+  $('#lt-find').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#lt-find').dispatchEvent(new Event('change')); });
+  $('#lt-find').addEventListener('change', () => {
+    const v = $('#lt-find').value.trim().toLowerCase();
+    if (!v) return;
+    const all = [...ltPeople(lt.letters).values()];
+    const last = v.split(/\s+/).pop();
+    all.sort((a, b) => b.total - a.total);
+    const n = all.find((x) => x.name.toLowerCase() === v) || all.find((x) => x.name.toLowerCase().includes(v))
+      || all.find((x) => x.key.toLowerCase() === last && x.name.toLowerCase().split(/\s+/)[0] === v.split(/\s+/)[0]);
+    if (!n) return toast('No correspondent of that name');
+    $('#lt-find').value = '';
+    ltFocus({ type: 'node', key: n.key });
+  });
+  $('#lt-rebuild').addEventListener('click', () => loadLettersView(true));
+  $('#lt-csv').addEventListener('click', exportLettersCsv);
+  $('#lt-reset').addEventListener('click', () => { lt.view = { k: 1, x: 0, y: 0 }; lt.pos.clear(); renderLetters(); });
+  window.addEventListener('keydown', (e) => {
+    if (!$('#view-letters')?.classList.contains('active')) return;
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+    if (e.key === 'Escape' || e.key === 'Backspace') { e.preventDefault(); ltBack(); }
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && lt.sel?.type === 'letter') {
+      const btn = $$('.ld-nav button')[e.key === 'ArrowLeft' ? 0 : 1];
+      if (btn && !btn.disabled) btn.click();
+    }
+  });
 }
 
 async function runPairwise() {
@@ -1646,6 +2092,7 @@ let _dataBooted = false;
 function bootData() {
   if (_dataBooted) return;
   _dataBooted = true;
+  api('/api/health').then((h) => { state.dataVersion = h.data_version?.version || ''; }).catch(() => {});
   loadStats().catch((err) => toast(`Could not load stats: ${err.message}`));
   loadSavedSearches().catch(() => {});
 }
@@ -1822,20 +2269,7 @@ function init() {
   $('#reader-ocr-text').addEventListener('input', () => { if (readerView === 'table') renderReaderTables(); });
 
   // Correspondence controls
-  ['#lt-from', '#lt-to', '#lt-collection'].forEach((id) => $(id).addEventListener('change', () => { lt.sel = null; renderLetters(); }));
-  $('#lt-min').addEventListener('change', () => { lt.minTies = Number($('#lt-min').value); renderLetters(); });
-  $('#lt-find').addEventListener('change', () => {
-    const v = $('#lt-find').value.trim().toLowerCase();
-    const n = lt.graph && [...lt.graph.allNodes.values()].find((x) => x.name.toLowerCase() === v || x.name.toLowerCase().includes(v));
-    if (!n) return toast('No correspondent of that name in this selection');
-    lt.sel = { type: 'node', key: n.key };
-    applyGraphSelection();
-    renderLetterPanel();
-    $('#lt-find').value = '';
-  });
-  $('#lt-rebuild').addEventListener('click', () => loadLettersView(true));
-  $('#lt-csv').addEventListener('click', exportLettersCsv);
-  $('#lt-reset').addEventListener('click', () => { lt.view = { k: 1, x: 0, y: 0 }; lt.pos.clear(); renderLetters(); });
+  wireLetterControls();
   $('#btn-pin-evidence').addEventListener('click', () => {
     if (!state.currentDoc) return;
     const editor = $('#reader-ocr-text');
@@ -1951,8 +2385,8 @@ function init() {
 
 
 function fillLetterFind() {
-  if (!lt.graph) return;
-  $('#lt-people').innerHTML = [...lt.graph.allNodes.values()].map((n) => `<option value="${esc(n.name)}">`).join('');
+  if (!lt.loaded) return;
+  $('#lt-people').innerHTML = [...ltPeople(lt.letters).values()].sort((a, b) => b.total - a.total).map((n) => `<option value="${esc(n.name)}">`).join('');
 }
 
 /* =====================================================================

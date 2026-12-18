@@ -367,35 +367,65 @@
       <div class="cov-page">
         <header class="page-head">
           <div class="section-kicker">Correspondence</div>
-          <h2>Who wrote to whom</h2>
+          <h2>Who wrote to whom, and when</h2>
           <div class="section-dek"><span id="lt-dek-n"></span> Read from each letter’s inside address and the typed name under its signature; a correction made to an item’s From / To in the Reader (✎) overrides the reading.</div>
         </header>
-        <div class="cov-bar">
-          <label class="ctl-group">From <select id="lt-from" class="input-sm"></select></label>
-          <label class="ctl-group">to <select id="lt-to" class="input-sm"></select></label>
-          <select id="lt-collection" class="input-sm"><option value="">All record groups</option></select>
-          <label class="ctl-group">Show ties of
-            <select id="lt-min" class="input-sm">
-              <option value="1">1+ letters</option>
-              <option value="2" selected>2+ letters</option>
-              <option value="3">3+ letters</option>
-              <option value="5">5+ letters</option>
-            </select>
-          </label>
-          <input type="text" id="lt-find" class="input-sm" list="lt-people" placeholder="Find a person…" style="width:180px;" />
+
+        <div class="cr-bar">
+          <div class="seg" id="lt-mode" role="tablist" aria-label="Correspondence views">
+            <button class="active" data-m="letters" role="tab">Letters</button>
+            <button data-m="people" role="tab">People</button>
+            <button data-m="network" role="tab">Network</button>
+            <button data-m="timeline" role="tab">Over time</button>
+          </div>
+          <input type="search" id="lt-q" class="input-sm" placeholder="Filter: name, subject, file, date…" style="flex:1;min-width:200px;" />
+          <input type="text" id="lt-find" class="input-sm" list="lt-people" placeholder="Go to a person…" style="width:170px;" />
           <datalist id="lt-people"></datalist>
-          <div style="margin-left:auto;display:flex;gap:6px;">
-            <button class="btn btn-ghost btn-sm" id="lt-reset" title="Re-centre and re-draw">Re-draw</button>
-            <button class="btn btn-ghost btn-sm" id="lt-csv" title="Download the letters in this selection">CSV</button>
-            <button class="btn btn-ghost btn-sm" id="lt-rebuild" title="Re-read all letters (after new OCR or segmentation)">Re-read letters</button>
+          <select id="lt-collection" class="input-sm"><option value="">All record groups</option></select>
+          <div class="seg seg-sm" id="lt-types" title="Item types">
+            <button class="active" data-t="letter">Letters</button>
+            <button class="active" data-t="memorandum">Memos</button>
+            <button class="active" data-t="telegram">Telegrams</button>
           </div>
+          <button class="btn btn-ghost btn-sm" id="lt-csv" title="Download the letters in this selection">CSV</button>
+          <button class="btn btn-ghost btn-sm admin-only" id="lt-rebuild" title="Re-read all letters (after new OCR or segmentation)">Re-read</button>
         </div>
-        <div class="cov-body lt-body">
-          <div class="lt-graph-wrap">
-            <div id="lt-graph" class="lt-graph"></div>
-            <div class="lt-legend"><span id="lt-stats"></span><span>circle = letters written and received · line = letters exchanged · <span class="idx-mark">◆</span>/oxblood = in your index · scroll to zoom, drag to move</span></div>
+
+        <div class="cr-timeline">
+          <div class="cr-tl-head">
+            <span id="lt-range-label" class="cr-range">All years</span>
+            <span class="cr-tl-hint">Click a year, or drag across years, to narrow the period.</span>
+            <button class="btn-link hidden" id="lt-range-clear">all years ✕</button>
           </div>
-          <aside id="lt-panel" class="cov-reading"></aside>
+          <div id="lt-tl" class="cr-tl"></div>
+        </div>
+
+        <div id="lt-crumbs" class="cr-crumbs"></div>
+
+        <div class="cov-body lt-body">
+          <div class="cr-main">
+            <div id="lt-pane-letters" class="cr-pane"></div>
+            <div id="lt-pane-people" class="cr-pane hidden"></div>
+            <div id="lt-pane-network" class="cr-pane hidden">
+              <div class="lt-graph-wrap">
+                <div class="cr-net-bar">
+                  <label class="ctl-group">Show ties of
+                    <select id="lt-min" class="input-sm">
+                      <option value="1">1+ letters</option>
+                      <option value="2" selected>2+ letters</option>
+                      <option value="3">3+ letters</option>
+                      <option value="5">5+ letters</option>
+                    </select>
+                  </label>
+                  <button class="btn btn-ghost btn-sm" id="lt-reset" title="Re-centre and re-draw">Re-draw</button>
+                </div>
+                <div id="lt-graph" class="lt-graph"></div>
+                <div class="lt-legend"><span id="lt-stats"></span><span>circle = letters written and received · line = letters exchanged · <span class="idx-mark">◆</span>/oxblood = in your index · scroll to zoom, drag to move</span></div>
+              </div>
+            </div>
+            <div id="lt-pane-timeline" class="cr-pane hidden"></div>
+          </div>
+          <aside id="lt-panel" class="cov-reading cr-panel"></aside>
         </div>
       </div>
     </section>

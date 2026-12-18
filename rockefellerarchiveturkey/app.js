@@ -105,13 +105,21 @@ async function api(path, opts = {}) {
 const API_BASE = ((window.STACKS_CONFIG && window.STACKS_CONFIG.apiBase) || '').replace(/\/+$/, '');
 const TOKEN_KEY = 'stacks_auth_token_v1';
 
+// Keep the token in memory too: if the browser refuses or cannot write
+// localStorage (storage full, blocked site data, private mode), the sign-in
+// still works for this page instead of failing with "Session expired".
+let _memToken = '';
 function getAuthToken() {
-  try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+  let stored = '';
+  try { stored = localStorage.getItem(TOKEN_KEY) || ''; } catch {}
+  return stored || _memToken;
 }
 function setAuthToken(tok) {
-  try { localStorage.setItem(TOKEN_KEY, tok || ''); } catch {}
+  _memToken = tok || '';
+  try { localStorage.setItem(TOKEN_KEY, _memToken); } catch {}
 }
 function clearAuthToken() {
+  _memToken = '';
   try { localStorage.removeItem(TOKEN_KEY); } catch {}
 }
 function apiUrl(path) {
@@ -1574,9 +1582,15 @@ function wireAuthGate() {
           password: $('#auth-login-password').value,
         }),
       });
+      if (!res.token) throw new Error('The server did not return a sign-in token. Please try again.');
       setAuthToken(res.token);
       const st = await api('/api/auth/status');
-      hideAuthGate(res.user, st.web_readonly);
+      if (!st.authenticated) {
+        throw new Error(getAuthToken()
+          ? 'Signed in, but the server did not accept the new session. Please wait a minute and try again.'
+          : 'Your browser blocked storing the sign-in. Allow site data for osmandemirbag.com and try again.');
+      }
+      hideAuthGate(st.user || res.user, st.web_readonly);
       bootData();
     } catch (err) {
       errEl.textContent = err.message;
@@ -1603,9 +1617,15 @@ function wireAuthGate() {
           project_code: $('#auth-reg-code').value.trim(),
         }),
       });
+      if (!res.token) throw new Error('The server did not return a sign-in token. Please try again.');
       setAuthToken(res.token);
       const st = await api('/api/auth/status');
-      hideAuthGate(res.user, st.web_readonly);
+      if (!st.authenticated) {
+        throw new Error(getAuthToken()
+          ? 'Signed in, but the server did not accept the new session. Please wait a minute and try again.'
+          : 'Your browser blocked storing the sign-in. Allow site data for osmandemirbag.com and try again.');
+      }
+      hideAuthGate(st.user || res.user, st.web_readonly);
       bootData();
     } catch (err) {
       errEl.textContent = err.message;

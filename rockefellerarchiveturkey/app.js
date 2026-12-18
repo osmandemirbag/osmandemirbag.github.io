@@ -42,14 +42,54 @@ function toast(msg) {
   toast._t = setTimeout(() => el.classList.add('hidden'), 2600);
 }
 
+// The API runs on a free Render instance that sleeps when idle. While it wakes
+// (up to ~1-2 minutes, it also re-downloads the database), requests fail with a
+// network error or a 502/503/504. Retry quietly instead of showing an error.
+const WAKE_STATUSES = new Set([502, 503, 504]);
+const WAKE_MAX_MS = 150000;
+let _wakeNoticeShown = false;
+function showWakeNotice(on) {
+  const el = $('#auth-login-error');
+  if (on && !_wakeNoticeShown) {
+    _wakeNoticeShown = true;
+    if (el) { el.textContent = 'Waking up the archive server. This can take up to two minutes after a quiet period; the page will continue on its own.'; el.classList.remove('hidden'); }
+    toast('Waking up the archive server…');
+  } else if (!on && _wakeNoticeShown) {
+    _wakeNoticeShown = false;
+    if (el && el.textContent.startsWith('Waking up')) { el.textContent = ''; el.classList.add('hidden'); }
+  }
+}
+async function fetchWithWake(url, opts) {
+  const started = Date.now();
+  let delay = 2000;
+  for (;;) {
+    let res = null;
+    let netErr = null;
+    try {
+      res = await fetch(url, opts);
+    } catch (err) {
+      netErr = err;
+    }
+    if (res && !WAKE_STATUSES.has(res.status)) {
+      showWakeNotice(false);
+      return res;
+    }
+    if (Date.now() - started > WAKE_MAX_MS) {
+      showWakeNotice(false);
+      if (res) return res;
+      throw netErr;
+    }
+    showWakeNotice(true);
+    await new Promise((r) => setTimeout(r, delay));
+    delay = Math.min(delay * 1.5, 8000);
+  }
+}
+
 async function api(path, opts = {}) {
   const token = getAuthToken();
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(apiUrl(path), {
-    headers,
-    ...opts,
-  });
+  const res = await fetchWithWake(apiUrl(path), { headers, ...opts });
   if (res.status === 401 && !path.startsWith('/api/auth/')) {
     clearAuthToken();
     showAuthGate('Session expired. Please sign in again.');
@@ -1885,7 +1925,7 @@ function init() {
       }
     })
     .catch((err) => {
-      showAuthGate(`Connecting to archival server failed (${err.message}). If the server was sleeping, wait 30 seconds and refresh.`);
+      showAuthGate(`The archive server did not respond (${err.message}). Please refresh the page in a minute.`);
     });
 }
 

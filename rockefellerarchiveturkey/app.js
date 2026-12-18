@@ -1109,7 +1109,7 @@ async function loadLettersView(rebuild = false) {
     $('#lt-from').innerHTML = '<option value="">earliest</option>' + years.map(opt).join('');
     $('#lt-to').innerHTML = '<option value="">latest</option>' + years.map(opt).join('');
     const both = lt.letters.filter((l) => l.sender_key && l.recipient_key).length;
-    $('#lt-dek-n').textContent = `${lt.letters.length.toLocaleString()} letters, memoranda and telegrams; sender and recipient identified in ${both.toLocaleString()}.`;
+    $('#lt-dek-n').textContent = `${lt.letters.length.toLocaleString()} distinct letters, memoranda and telegrams (duplicate copies filed in two folders are counted once); sender and recipient identified in ${both.toLocaleString()}.${state.dataVersion ? ` Data version ${state.dataVersion}, the same dataset used in the articles.` : ''}`;
     if (rebuild) toast('Correspondence index rebuilt');
     renderLetters();
   } catch (err) {
@@ -1646,6 +1646,7 @@ let _dataBooted = false;
 function bootData() {
   if (_dataBooted) return;
   _dataBooted = true;
+  api('/api/health').then((h) => { state.dataVersion = h.data_version?.version || ''; }).catch(() => {});
   loadStats().catch((err) => toast(`Could not load stats: ${err.message}`));
   loadSavedSearches().catch(() => {});
 }
